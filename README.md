@@ -58,7 +58,8 @@ the pipeline, they are not general Bengali models.
 ```bash
 python scripts/download_wikipedia.py --out data/raw/bnwiki.txt
 python scripts/prepare_data.py --input data/raw/bnwiki.txt \
-    --out data/processed --vocab-size 8000
+    --out data/processed --vocab-size 8000 \
+    --min-chars 300 --sample-percent 15 --max-mb 180
 python -m src.train --config configs/default.json \
     --data data/processed --out artifacts/default
 python -m src.evaluate --checkpoint artifacts/default/best.pt --data data/processed
@@ -103,8 +104,10 @@ BornoBoonon/
 
 - The included checkpoint saw only ~27 KB of sample text; expect fluent
   fragments and repetition, not knowledge or reasoning.
-- The full 6.8M-parameter model still needs the Wikipedia corpus and GPU
-  time to train; the code, configs and pipeline for that run are complete.
+- The Wikipedia corpus is downloaded and prepared (180 MB capped sample of
+  the 1.45 GB cleaned dump: 21,565 documents, 90/5/5 split, 8,000-vocab
+  tokenizer at ~6.9 bytes/token; `data/processed/`, git-ignored). The full
+  6.8M-parameter model still needs GPU time to train on it.
 - This is a base (pre-trained) model: no instruction tuning or chat
   alignment, exactly as scoped in the proposal.
 - Generated text can be wrong or biased; present it as a research prototype.

@@ -10,7 +10,7 @@
 
 ```bash
 python scripts/download_wikipedia.py --out data/raw/bnwiki.txt
-python scripts/prepare_data.py --input data/raw/bnwiki.txt --out data/processed --vocab-size 8000
+python scripts/prepare_data.py --input data/raw/bnwiki.txt --out data/processed --vocab-size 8000 --min-chars 300 --sample-percent 15 --max-mb 180
 python -m src.train --config configs/default.json --data data/processed --out artifacts/default
 ```
 

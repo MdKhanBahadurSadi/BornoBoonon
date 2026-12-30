@@ -30,7 +30,10 @@ def download(url: str, dest: Path) -> None:
         return
     dest.parent.mkdir(parents=True, exist_ok=True)
     print(f"Downloading {url} ...")
-    with urllib.request.urlopen(url) as response, dest.open("wb") as fh:
+    # Wikimedia rejects requests without a descriptive User-Agent (403).
+    request = urllib.request.Request(
+        url, headers={"User-Agent": "BornoBoonon/1.0 (Bengali LM research project)"})
+    with urllib.request.urlopen(request) as response, dest.open("wb") as fh:
         done = 0
         while chunk := response.read(1 << 20):
             fh.write(chunk)

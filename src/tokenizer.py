@@ -11,6 +11,7 @@ Design (following the proposal):
 """
 from __future__ import annotations
 
+import heapq
 import json
 import re
 from collections import Counter, defaultdict
@@ -45,8 +46,17 @@ class BPETokenizer:
 
     # ------------------------------------------------------------------ train
     @classmethod
-    def train(cls, texts, vocab_size: int, verbose: bool = False) -> "BPETokenizer":
-        """Learn merges from an iterable of strings (or one big string)."""
+    def train(cls, texts, vocab_size: int, verbose: bool = False,
+              max_chunks: int = 150_000) -> "BPETokenizer":
+        """Learn merges from an iterable of strings (or one big string).
+
+        On a Wikipedia-scale corpus the number of unique whitespace chunks
+        runs into millions, most of them seen once; keeping all of them
+        makes training exhaust memory and time. When unique chunks exceed
+        max_chunks, only the most frequent ones are kept (they cover the
+        overwhelming majority of tokens, so the learned merges are
+        effectively unchanged). Below the cap, training is exact.
+        """
         if isinstance(texts, str):
             texts = [texts]
         if vocab_size < BASE_VOCAB:
@@ -54,39 +64,86 @@ class BPETokenizer:
         counts: Counter[str] = Counter()
         for text in texts:
             counts.update(_CHUNK.findall(text))
+        if len(counts) > max_chunks:
+            kept = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:max_chunks]
+            if verbose:
+                total = sum(counts.values())
+                covered = sum(c for _, c in kept)
+                print(f"  {len(counts):,} unique chunks -> keeping {max_chunks:,} "
+                      f"most frequent ({covered / total:.1%} of tokens)", flush=True)
+            counts = Counter(dict(kept))
         # Each unique chunk is a list of token ids, weighted by frequency.
         chunks: dict[str, list[int]] = {
             c: [b + BYTE_OFFSET for b in c.encode("utf-8")] for c in counts
         }
+        # Inverted index pair -> chunks containing it, plus a lazy heap of
+        # pair counts, so each merge only touches affected chunks. This is
+        # what makes vocab-8000 training on a Wikipedia-scale corpus
+        # feasible in pure Python; results are identical to recounting
+        # every pair from scratch (same counts, same tie-break).
+        pair_counts: Counter[tuple[int, int]] = Counter()
+        pair_chunks: dict[tuple[int, int], set[str]] = defaultdict(set)
+        for chunk, ids in chunks.items():
+            w = counts[chunk]
+            for pair, occ in Counter(zip(ids, ids[1:])).items():
+                pair_counts[pair] += w * occ
+                pair_chunks[pair].add(chunk)
+        heap = [(-count, pair) for pair, count in pair_counts.items()]
+        heapq.heapify(heap)
+
         merges: list[tuple[int, int]] = []
         for step in range(vocab_size - BASE_VOCAB):
-            pair_counts: Counter[tuple[int, int]] = Counter()
-            for chunk, ids in chunks.items():
-                w = counts[chunk]
-                for pair in zip(ids, ids[1:]):
-                    pair_counts[pair] += w
-            if not pair_counts:
-                break
-            # Most frequent pair; deterministic tie-break on the pair itself.
-            best = min(pair_counts, key=lambda p: (-pair_counts[p], p))
-            if pair_counts[best] < 2:
+            best = None
+            while heap:
+                neg_count, pair = heapq.heappop(heap)
+                if -neg_count == pair_counts.get(pair, 0) and neg_count < 0:
+                    best = pair
+                    break
+            if best is None or pair_counts[best] < 2:
                 break
             new_id = BASE_VOCAB + len(merges)
             merges.append(best)
-            for chunk, ids in chunks.items():
-                if len(ids) < 2:
-                    continue
-                merged, i = [], 0
+            changed: set[tuple[int, int]] = set()
+            for chunk in list(pair_chunks.get(best, ())):
+                ids = chunks[chunk]
+                w = counts[chunk]
+                merged, starts, positions, i = [], [], [], 0
                 while i < len(ids):
                     if i < len(ids) - 1 and (ids[i], ids[i + 1]) == best:
+                        starts.append(i)
+                        positions.append(len(merged))
                         merged.append(new_id)
                         i += 2
                     else:
                         merged.append(ids[i])
                         i += 1
+                if not starts:
+                    continue  # stale index entry; pair already gone here
+                # Only pairs touching a merged occurrence change count.
+                old_idx = set()
+                for s in starts:
+                    old_idx.update((s - 1, s, s + 1))
+                for idx in old_idx:
+                    if 0 <= idx < len(ids) - 1:
+                        pair = (ids[idx], ids[idx + 1])
+                        pair_counts[pair] -= w
+                        changed.add(pair)
+                new_idx = set()
+                for j in positions:
+                    new_idx.update((j - 1, j))
+                for idx in new_idx:
+                    if 0 <= idx < len(merged) - 1:
+                        pair = (merged[idx], merged[idx + 1])
+                        pair_counts[pair] += w
+                        pair_chunks[pair].add(chunk)
+                        changed.add(pair)
                 chunks[chunk] = merged
+            for pair in changed:
+                if pair_counts[pair] > 0:
+                    heapq.heappush(heap, (-pair_counts[pair], pair))
             if verbose and (step + 1) % 500 == 0:
-                print(f"  merge {step + 1}/{vocab_size - BASE_VOCAB}: {best} -> {new_id}")
+                print(f"  merge {step + 1}/{vocab_size - BASE_VOCAB}: {best} -> {new_id}",
+                      flush=True)
         return cls(merges)
 
     # ----------------------------------------------------------------- encode

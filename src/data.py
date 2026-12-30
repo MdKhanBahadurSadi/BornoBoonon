@@ -111,6 +111,36 @@ def read_documents(path: str | Path) -> list[str]:
     return [d for d in documents if d]
 
 
+def iter_documents(path: str | Path):
+    """Yield normalized documents, streaming large separator-delimited files.
+
+    The cleaned Bengali Wikipedia corpus is over a gigabyte; loading it
+    whole (read_documents) can exhaust memory, so large files are read in
+    chunks and split on DOC_SEPARATOR as they arrive.
+    """
+    path = Path(path)
+    if path.is_dir():
+        yield from read_documents(path)
+        return
+    with path.open(encoding="utf-8", errors="replace") as fh:
+        first = fh.read(1 << 20)
+        if DOC_SEPARATOR.strip() not in first:
+            yield from read_documents(path)  # small / blank-line separated
+            return
+        buffer = first
+        while True:
+            while DOC_SEPARATOR in buffer:
+                part, buffer = buffer.split(DOC_SEPARATOR, 1)
+                if part.strip():
+                    yield normalize_text(part)
+            chunk = fh.read(1 << 20)
+            if not chunk:
+                break
+            buffer += chunk
+        if buffer.strip():
+            yield normalize_text(buffer)
+
+
 def load_splits(data_path: str | Path, seed: int = 42):
     """Return (train, val, test) document lists.
 
@@ -120,9 +150,15 @@ def load_splits(data_path: str | Path, seed: int = 42):
     """
     path = Path(data_path)
     if path.is_dir() and (path / "train.txt").exists():
-        return (read_documents(path / "train.txt"),
-                read_documents(path / "val.txt"),
-                read_documents(path / "test.txt"))
+        # train*.txt / val*.txt / test*.txt: a split may be stored as
+        # several part files (e.g. train.txt, train_part2.txt) when one
+        # file would be too large to move around.
+        def read_split(name: str) -> list[str]:
+            docs: list[str] = []
+            for file in sorted(path.glob(f"{name}*.txt")):
+                docs.extend(read_documents(file))
+            return docs
+        return read_split("train"), read_split("val"), read_split("test")
     docs = dedupe_documents(read_documents(path))
     return split_documents(docs, seed=seed)
 
