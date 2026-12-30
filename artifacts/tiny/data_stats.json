@@ -1,0 +1,25 @@
+{
+ "train": {
+  "documents": 53,
+  "characters": 9230,
+  "utf8_bytes": 24344,
+  "words": 1534,
+  "bengali_ratio": 1.0
+ },
+ "val": {
+  "documents": 3,
+  "characters": 494,
+  "utf8_bytes": 1308,
+  "words": 77,
+  "bengali_ratio": 1.0
+ },
+ "test": {
+  "documents": 3,
+  "characters": 562,
+  "utf8_bytes": 1474,
+  "words": 96,
+  "bengali_ratio": 1.0
+ },
+ "train_tokens": 4517,
+ "val_tokens": 298
+}

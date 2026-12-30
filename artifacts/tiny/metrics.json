@@ -1,0 +1,9 @@
+{
+ "best_val_loss": 4.041946458816528,
+ "best_val_perplexity": 56.93706066034976,
+ "parameters": 936192,
+ "vocab_size": 1024,
+ "device": "cpu",
+ "train_tokens": 4517,
+ "seconds": 519.4
+}
